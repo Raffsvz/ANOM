@@ -9,7 +9,7 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout código
+      - name: Checkout codigo
         uses: actions/checkout@v4
 
       - name: Configurar Node.js
@@ -17,22 +17,62 @@ jobs:
         with:
           node-version: 20
 
-      - name: Configurar Java JDK 17
+      - name: Configurar Java JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Localizar arquivos e preparar estrutura
+        run: |
+          mkdir -p /tmp/anom_www
+          INDEX_PATH=$(find . -maxdepth 4 -not -path '*/.*' -name "index.html" | head -n 1)
+          if [ -n "$INDEX_PATH" ]; then
+            SRC_DIR=$(dirname "$INDEX_PATH")
+            cp "$SRC_DIR"/*.html "$SRC_DIR"/*.json "$SRC_DIR"/*.js "$SRC_DIR"/*.png /tmp/anom_www/ 2>/dev/null || true
+            cp "$INDEX_PATH" /tmp/anom_www/index.html
+          else
+            HTML_ALT=$(find . -maxdepth 4 -not -path '*/.*' -name "*.html" | head -n 1)
+            if [ -n "$HTML_ALT" ]; then
+              cp "$HTML_ALT" /tmp/anom_www/index.html
+            else
+              echo "ERRO: Nenhum arquivo HTML encontrado! Envie a pasta www na aba Code."
+              exit 1
+            fi
+          fi
+          rm -rf www
+          mv /tmp/anom_www www
 
-      - name: Instalar Capacitor e sincronizar Android
+          node -e '
+            const fs = require("fs");
+            fs.writeFileSync("package.json", JSON.stringify({
+              name: "anom-mobile",
+              version: "1.0.0",
+              dependencies: { "@capacitor/android": "6.2.0", "@capacitor/core": "6.2.0" },
+              devDependencies: { "@capacitor/cli": "6.2.0" }
+            }, null, 2));
+            fs.writeFileSync("capacitor.config.json", JSON.stringify({
+              appId: "com.anom.workspace",
+              appName: "ANOM",
+              webDir: "www"
+            }, null, 2));
+          '
+
+      - name: Gerar projeto Android e aplicar icone ANOM
         run: |
           npm install
+          rm -rf android
           npx cap add android
           npx cap sync android
+          if [ -f "www/icon-512.png" ]; then
+            rm -rf android/app/src/main/res/mipmap-anydpi-v26
+            for dir in android/app/src/main/res/mipmap-*; do
+              cp www/icon-512.png "$dir/ic_launcher.png"
+              cp www/icon-512.png "$dir/ic_launcher_round.png"
+            done
+          fi
 
-      - name: Compilar APK Debug Instalável
+      - name: Compilar APK Debug Instalavel
         run: |
           cd android
           chmod +x gradlew
