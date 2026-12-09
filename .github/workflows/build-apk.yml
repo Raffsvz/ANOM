@@ -23,10 +23,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Localizar arquivos e preparar estrutura
+      - name: Localizar ficheiros e preparar estrutura
         run: |
           mkdir -p /tmp/anom_www
           INDEX_PATH=$(find . -maxdepth 4 -not -path '*/.*' -name "index.html" | head -n 1)
@@ -35,7 +32,13 @@ jobs:
             cp "$SRC_DIR"/*.html "$SRC_DIR"/*.json "$SRC_DIR"/*.js "$SRC_DIR"/*.png /tmp/anom_www/ 2>/dev/null || true
             cp "$INDEX_PATH" /tmp/anom_www/index.html
           else
-            exit 1
+            HTML_ALT=$(find . -maxdepth 4 -not -path '*/.*' -name "*.html" | head -n 1)
+            if [ -n "$HTML_ALT" ]; then
+              cp "$HTML_ALT" /tmp/anom_www/index.html
+            else
+              echo "ERRO: Nenhum ficheiro index.html encontrado no repositorio!"
+              exit 1
+            fi
           fi
           rm -rf www
           mv /tmp/anom_www www
@@ -71,17 +74,23 @@ jobs:
             done
           fi
 
-      - name: Compilar e Assinar APK Release Permanente
+      - name: Compilar e Assinar APK Permanente
         env:
           KEYSTORE_B64: ${{ secrets.ANOM_KEYSTORE_BASE64 }}
           KEY_PASS: ${{ secrets.ANOM_KEY_PASSWORD }}
         run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEY_PASS" ]; then
+            echo "ERRO: Os Secrets ANOM_KEYSTORE_BASE64 ou ANOM_KEY_PASSWORD estao vazios em Settings > Secrets > Actions!"
+            exit 1
+          fi
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease
-          echo "$KEYSTORE_B64" | tr -d ' \n\r' | base64 -d > anom.keystore
-          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -n 1)
-          "$BUILD_TOOLS/zipalign" -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk ANOM-aligned.apk
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \n\r\t' | base64 -d > anom.keystore
+          SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          BUILD_TOOLS=$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)
+          UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*-unsigned.apk" | head -n 1)
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" ANOM-aligned.apk
           "$BUILD_TOOLS/apksigner" sign --ks anom.keystore --ks-key-alias anom-key --ks-pass "pass:$KEY_PASS" --key-pass "pass:$KEY_PASS" --out ANOM.apk ANOM-aligned.apk
 
       - name: Publicar APK Assinado Permanente
